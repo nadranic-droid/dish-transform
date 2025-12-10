@@ -35,20 +35,22 @@ export default function Dashboard() {
   const [deleting, setDeleting] = useState<string | null>(null);
 
   useEffect(() => {
-    checkUser();
-  }, []);
+    // Check initial session
+    const checkSession = async () => {
+      const { data: { session } } = await supabase.auth.getSession();
 
-  const checkUser = async () => {
-    const { data: { session } } = await supabase.auth.getSession();
-    
-    if (!session) {
-      navigate("/auth");
-      return;
-    }
+      if (!session) {
+        navigate("/auth");
+        return;
+      }
 
-    setUser(session.user);
-    loadPhotos(session.user.id);
+      setUser(session.user);
+      loadPhotos(session.user.id);
+    };
 
+    checkSession();
+
+    // Set up auth state listener (cleanup is handled properly in useEffect return)
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!session) {
         navigate("/auth");
@@ -59,7 +61,7 @@ export default function Dashboard() {
     });
 
     return () => subscription.unsubscribe();
-  };
+  }, [navigate]);
 
   const loadPhotos = async (userId: string, page: number = 1) => {
     try {
@@ -95,9 +97,11 @@ export default function Dashboard() {
 
       if (error) throw error;
       setPhotos(data || []);
-    } catch (error: any) {
+    } catch (error) {
       toast.error("Failed to load photos");
-      console.error(error);
+      if (error instanceof Error) {
+        console.error("Load photos error:", error.message);
+      }
     } finally {
       setLoading(false);
     }
