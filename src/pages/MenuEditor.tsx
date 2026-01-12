@@ -7,9 +7,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { ArrowLeft, Plus, Trash2, GripVertical, Save, Eye, Sparkles, QrCode, ExternalLink } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, GripVertical, Save, Eye, Sparkles, QrCode, Copy, ExternalLink, FileDown } from "lucide-react";
 import { toast } from "sonner";
 import { QRCodeGenerator } from "@/components/QRCodeGenerator";
+import { MenuAnalytics } from "@/components/MenuAnalytics";
 import { DndContext, closestCenter, KeyboardSensor, PointerSensor, useSensor, useSensors, DragEndEvent } from '@dnd-kit/core';
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -345,18 +346,31 @@ export default function MenuEditor() {
   const handleGenerateDescription = async (itemId: string, dishName: string) => {
     setGeneratingDescription(itemId);
     try {
+      const { data: { user } } = await supabase.auth.getUser();
+
       const { data, error } = await supabase.functions.invoke('generate-dish-description', {
-        body: { dishName, tone: 'casual' }
+        body: { dishName, tone: 'casual', userId: user?.id }
       });
 
-      if (error) throw error;
+      if (error) {
+        // Handle rate limit
+        if (error.message?.includes('Rate limit')) {
+          toast.error("Rate limit exceeded. Try again in an hour.");
+          return;
+        }
+        throw error;
+      }
 
       if (data.description) {
         handleUpdateItem(itemId, 'description', data.description);
         toast.success("Description generated!");
       }
     } catch (error: any) {
-      toast.error("Failed to generate description");
+      if (error.message?.includes('Rate limit')) {
+        toast.error("You've reached the limit of 20 descriptions per hour.");
+      } else {
+        toast.error("Failed to generate description");
+      }
       console.error(error);
     } finally {
       setGeneratingDescription(null);
@@ -364,6 +378,7 @@ export default function MenuEditor() {
   };
 
   const publicUrl = `${window.location.origin}/menu/public/${menuId}`;
+  const qrUrl = `${publicUrl}?src=qr`; // Track QR scans separately
 
   if (loading) {
     return (
@@ -414,7 +429,7 @@ export default function MenuEditor() {
                   <DialogHeader>
                     <DialogTitle>Menu QR Code</DialogTitle>
                   </DialogHeader>
-                  <QRCodeGenerator url={publicUrl} menuName={menu.name} />
+                  <QRCodeGenerator url={qrUrl} menuName={menu.name} />
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">Public URL:</p>
                     <div className="flex gap-2">
@@ -429,8 +444,17 @@ export default function MenuEditor() {
                         variant="outline"
                         onClick={() => {
                           navigator.clipboard.writeText(publicUrl);
-                          toast.success("URL copied!");
+                          toast.success("URL copied to clipboard!");
                         }}
+                        title="Copy URL"
+                      >
+                        <Copy className="w-4 h-4" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => window.open(publicUrl, '_blank')}
+                        title="Open in new tab"
                       >
                         <ExternalLink className="w-4 h-4" />
                       </Button>
@@ -443,12 +467,37 @@ export default function MenuEditor() {
               <Eye className="w-4 h-4 mr-2" />
               {menu?.is_published ? 'Unpublish' : 'Publish'}
             </Button>
+            <Button
+              variant="outline"
+              onClick={() => {
+                const printWindow = window.open(publicUrl, '_blank');
+                if (printWindow) {
+                  printWindow.onload = () => {
+                    setTimeout(() => {
+                      printWindow.print();
+                    }, 500);
+                  };
+                }
+                toast.success("Opening print preview...");
+              }}
+            >
+              <FileDown className="w-4 h-4 mr-2" />
+              Export PDF
+            </Button>
             <Button onClick={handleSave} disabled={saving}>
               <Save className="w-4 h-4 mr-2" />
               Save Changes
             </Button>
           </div>
         </div>
+
+        {/* Analytics Section - Only for published menus */}
+        {menu?.is_published && menuId && (
+          <div className="mb-6">
+            <h2 className="text-lg font-semibold mb-4">Menu Analytics</h2>
+            <MenuAnalytics menuId={menuId} />
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Sidebar - Photo Library */}

@@ -3,7 +3,7 @@ import { useParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { MenuTemplate } from "@/components/MenuTemplates";
 import { Button } from "@/components/ui/button";
-import { Share2, Copy, Check } from "lucide-react";
+import { Share2, Copy, Check, Printer } from "lucide-react";
 import { toast } from "sonner";
 
 interface MenuItem {
@@ -33,7 +33,29 @@ export default function PublicMenu() {
 
   useEffect(() => {
     loadMenu();
+    trackView();
   }, [menuId]);
+
+  // Track menu view
+  const trackView = async () => {
+    if (!menuId) return;
+
+    // Determine source from URL params
+    const urlParams = new URLSearchParams(window.location.search);
+    const source = urlParams.get('src') || 'direct'; // 'qr', 'share', 'embed', or 'direct'
+
+    try {
+      await supabase.from('menu_views').insert({
+        menu_id: menuId,
+        source: source,
+        user_agent: navigator.userAgent,
+        referrer: document.referrer || null,
+      });
+    } catch (error) {
+      // Silently fail - don't disrupt user experience for analytics
+      console.debug('View tracking failed:', error);
+    }
+  };
 
   // Update document title when menu loads
   useEffect(() => {
@@ -50,9 +72,16 @@ export default function PublicMenu() {
     };
   }, [menu]);
 
+  // Generate URL with source tracking
+  const getShareUrl = (source: string) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('src', source);
+    return url.toString();
+  };
+
   const handleCopyLink = async () => {
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(getShareUrl('share'));
       setCopied(true);
       toast.success("Link copied to clipboard!");
       setTimeout(() => setCopied(false), 2000);
@@ -67,7 +96,7 @@ export default function PublicMenu() {
         await navigator.share({
           title: menu.name,
           text: `Check out the menu for ${menu.name}`,
-          url: window.location.href,
+          url: getShareUrl('share'),
         });
       } catch (error) {
         // User cancelled or share failed, fall back to copy
@@ -166,7 +195,7 @@ export default function PublicMenu() {
             {menu.name}
           </h1>
           <p className="text-muted-foreground mb-4">Our delicious offerings</p>
-          <div className="flex justify-center gap-2">
+          <div className="flex justify-center gap-2 print:hidden">
             <Button variant="outline" size="sm" onClick={handleShare}>
               <Share2 className="w-4 h-4 mr-2" />
               Share Menu
@@ -174,6 +203,10 @@ export default function PublicMenu() {
             <Button variant="outline" size="sm" onClick={handleCopyLink}>
               {copied ? <Check className="w-4 h-4 mr-2" /> : <Copy className="w-4 h-4 mr-2" />}
               {copied ? "Copied!" : "Copy Link"}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => window.print()}>
+              <Printer className="w-4 h-4 mr-2" />
+              Print / PDF
             </Button>
           </div>
         </div>

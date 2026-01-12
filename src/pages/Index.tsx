@@ -11,11 +11,14 @@ import ResultsActions from "@/components/ResultsActions";
 import StyleSelector from "@/components/StyleSelector";
 import RegenerateOptions from "@/components/RegenerateOptions";
 import { Button } from "@/components/ui/button";
+import { ThemeToggle } from "@/components/ThemeToggle";
+import { TokenBalance } from "@/components/TokenBalance";
+import { ImageCropper } from "@/components/ImageCropper";
 import { User } from "@supabase/supabase-js";
-import { LogOut } from "lucide-react";
+import { LogOut, Crop } from "lucide-react";
 import JSZip from "jszip";
 
-type AppState = "hero" | "upload" | "generating" | "results";
+type AppState = "hero" | "upload" | "cropping" | "generating" | "results";
 
 interface EnhancedPhoto {
   name: string;
@@ -74,6 +77,26 @@ const Index = () => {
     setSelectedImage(null);
     setImagePreview(null);
     setOriginalImageUrl(null);
+  }, []);
+
+  const handleStartCrop = useCallback(() => {
+    if (imagePreview) {
+      setAppState("cropping");
+    }
+  }, [imagePreview]);
+
+  const handleCropComplete = useCallback((croppedImageUrl: string) => {
+    setImagePreview(croppedImageUrl);
+    setOriginalImageUrl(croppedImageUrl);
+    setAppState("upload");
+    toast({
+      title: "Image cropped",
+      description: "Your image has been cropped successfully",
+    });
+  }, [toast]);
+
+  const handleCropCancel = useCallback(() => {
+    setAppState("upload");
   }, []);
 
   const handleGenerate = useCallback(async () => {
@@ -154,6 +177,33 @@ const Index = () => {
 
       if (!response.ok) {
         const errorData = await response.json();
+
+        // Handle specific error codes
+        if (response.status === 402) {
+          // Insufficient tokens
+          toast({
+            title: "Insufficient tokens",
+            description: `You need ${errorData.tokensRequired || 1} token(s) but have ${errorData.tokensAvailable || 0}. Please purchase more tokens.`,
+            variant: "destructive",
+          });
+          setAppState("upload");
+          setIsGenerating(false);
+          navigate("/pricing");
+          return;
+        }
+
+        if (response.status === 401) {
+          toast({
+            title: "Authentication required",
+            description: "Please sign in to enhance photos.",
+            variant: "destructive",
+          });
+          setAppState("upload");
+          setIsGenerating(false);
+          navigate("/auth");
+          return;
+        }
+
         throw new Error(errorData.error || "Failed to enhance photo");
       }
 
@@ -167,10 +217,15 @@ const Index = () => {
       setAppState("results");
       setIsGenerating(false);
 
+      // Show tokens remaining in success message
+      const tokensMessage = data.metadata?.tokensRemaining !== undefined
+        ? ` (${data.metadata.tokensRemaining} tokens remaining)`
+        : '';
+
       toast({
         title: "Success!",
-        description: user 
-          ? `Generated ${data.photos.length} professional versions and saved to your library`
+        description: user
+          ? `Generated ${data.photos.length} professional versions and saved to your library${tokensMessage}`
           : `Generated ${data.photos.length} professional versions. Sign up to save them!`,
       });
     } catch (error) {
@@ -318,6 +373,20 @@ const Index = () => {
 
       if (!response.ok) {
         const errorData = await response.json();
+
+        // Handle specific error codes
+        if (response.status === 402) {
+          toast({
+            title: "Insufficient tokens",
+            description: `You need ${errorData.tokensRequired || 1} token(s) but have ${errorData.tokensAvailable || 0}. Please purchase more tokens.`,
+            variant: "destructive",
+          });
+          setAppState("results");
+          setIsGenerating(false);
+          navigate("/pricing");
+          return;
+        }
+
         throw new Error(errorData.error || "Failed to regenerate styles");
       }
 
@@ -336,9 +405,14 @@ const Index = () => {
       setAppState("results");
       setIsGenerating(false);
 
+      // Show tokens remaining
+      const tokensMessage = data.metadata?.tokensRemaining !== undefined
+        ? ` (${data.metadata.tokensRemaining} tokens remaining)`
+        : '';
+
       toast({
         title: "Regenerated!",
-        description: `Successfully regenerated ${data.photos.length} style(s)`,
+        description: `Successfully regenerated ${data.photos.length} style(s)${tokensMessage}`,
       });
     } catch (error) {
       console.error("Error regenerating:", error);
@@ -383,12 +457,13 @@ const Index = () => {
             >
               MenuVisuals
             </h1>
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
               {user ? (
                 <>
                   <Button variant="ghost" onClick={() => navigate("/dashboard")}>
                     My Library
                   </Button>
+                  <TokenBalance compact />
                   <Button variant="ghost" onClick={async () => {
                     await supabase.auth.signOut();
                     toast({ title: "Signed out successfully" });
@@ -407,6 +482,7 @@ const Index = () => {
                   </Button>
                 </>
               )}
+              <ThemeToggle />
             </div>
           </div>
         </div>
@@ -434,13 +510,25 @@ const Index = () => {
 
           {selectedImage && (
             <div className="max-w-2xl mx-auto mt-8 space-y-6">
+              {/* Crop button */}
+              <div className="flex justify-center">
+                <Button
+                  variant="outline"
+                  onClick={handleStartCrop}
+                  className="gap-2"
+                >
+                  <Crop className="w-4 h-4" />
+                  Crop & Adjust Image
+                </Button>
+              </div>
+
               <StyleSelector
                 selectedStyles={selectedStyles}
                 onStylesChange={setSelectedStyles}
                 customPrompt={customPrompt}
                 onCustomPromptChange={setCustomPrompt}
               />
-              
+
               <div className="flex justify-center">
                 <Button
                   onClick={handleGenerate}
@@ -448,7 +536,7 @@ const Index = () => {
                   className="bg-gradient-hero text-primary-foreground hover:opacity-90 shadow-food text-lg px-12 py-6 rounded-full"
                   disabled={isGenerating}
                 >
-                  {selectedStyles.length === 0 && !customPrompt.trim() 
+                  {selectedStyles.length === 0 && !customPrompt.trim()
                     ? "Generate 3 Pro Versions"
                     : `Generate ${selectedStyles.length + (customPrompt.trim() ? 1 : 0)} Version${selectedStyles.length + (customPrompt.trim() ? 1 : 0) > 1 ? 's' : ''}`
                   }
@@ -456,6 +544,24 @@ const Index = () => {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {appState === "cropping" && imagePreview && (
+        <div className="container mx-auto px-4 py-20">
+          <div className="text-center mb-8">
+            <h2 className="text-4xl font-bold text-foreground mb-4">
+              Crop Your Photo
+            </h2>
+            <p className="text-muted-foreground">
+              Adjust the crop area, zoom, or rotate to get the perfect frame
+            </p>
+          </div>
+          <ImageCropper
+            imageSrc={imagePreview}
+            onCropComplete={handleCropComplete}
+            onCancel={handleCropCancel}
+          />
         </div>
       )}
 
